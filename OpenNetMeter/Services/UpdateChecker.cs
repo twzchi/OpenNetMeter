@@ -20,8 +20,11 @@ public static class UpdateChecker
 
         await using var stream = await response.Content.ReadAsStreamAsync();
         using var document = await JsonDocument.ParseAsync(stream);
-        JsonElement root = document.RootElement;
+        return ParseLatestRelease(document.RootElement);
+    }
 
+    internal static (Version? latestVersion, string? downloadUrl) ParseLatestRelease(JsonElement root)
+    {
         if (!root.TryGetProperty("tag_name", out JsonElement tagElement))
         {
             return (null, null);
@@ -44,19 +47,52 @@ public static class UpdateChecker
             return (null, null);
         }
 
-        string? downloadUrl = null;
+        string? expectedAssetName = $"OpenNetMeter-{normalizedVersion}.msi";
+        string? onlyMsiUrl = null;
+        int msiCount = 0;
+
         if (root.TryGetProperty("assets", out JsonElement assetsElement) &&
-            assetsElement.ValueKind == JsonValueKind.Array &&
-            assetsElement.GetArrayLength() > 0)
+            assetsElement.ValueKind == JsonValueKind.Array)
         {
-            JsonElement firstAsset = assetsElement[0];
-            if (firstAsset.TryGetProperty("browser_download_url", out JsonElement downloadUrlElement))
+            foreach (JsonElement asset in assetsElement.EnumerateArray())
             {
-                downloadUrl = downloadUrlElement.GetString();
+                if (asset.ValueKind != JsonValueKind.Object ||
+                    !asset.TryGetProperty("name", out JsonElement nameElement) ||
+                    !asset.TryGetProperty("browser_download_url", out JsonElement downloadUrlElement))
+                {
+                    continue;
+                }
+
+                string? assetName = nameElement.GetString();
+                string? candidateUrl = downloadUrlElement.GetString();
+                if (assetName == null ||
+                    !assetName.EndsWith(".msi", StringComparison.OrdinalIgnoreCase) ||
+                    !IsTrustedDownloadUrl(candidateUrl))
+                {
+                    continue;
+                }
+
+                // The MSI build has one canonical name. Prefer it if a release also contains
+                // packages for other architectures or installation methods.
+                if (string.Equals(assetName, expectedAssetName, StringComparison.OrdinalIgnoreCase))
+                {
+                    return (latestVersion, candidateUrl);
+                }
+
+                onlyMsiUrl = candidateUrl;
+                msiCount++;
             }
         }
 
-        return (latestVersion, downloadUrl);
+        // Never guess when several non-canonical MSIs are present: downloading the wrong
+        // installer is worse than asking the user to choose one on the release page.
+        return (latestVersion, msiCount == 1 ? onlyMsiUrl : null);
+    }
+
+    private static bool IsTrustedDownloadUrl(string? value)
+    {
+        return Uri.TryCreate(value, UriKind.Absolute, out Uri? uri) &&
+               uri.Scheme == Uri.UriSchemeHttps &&
+               string.Equals(uri.Host, "github.com", StringComparison.OrdinalIgnoreCase);
     }
 }
-
