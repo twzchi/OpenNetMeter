@@ -3,8 +3,9 @@ namespace OpenNetMeter.Models;
 public class MyProcess_Small
 {
     public string? Name { get; set; }
-    public long CurrentDataRecv { get; set; }
-    public long CurrentDataSend { get; set; }
+    // Fields (not properties) so packet capture and the per-second drain can use Interlocked operations.
+    public long CurrentDataRecv;
+    public long CurrentDataSend;
 
     public MyProcess_Small(string nameP, long currentDataRecvP, long currentDataSendP)
     {
