@@ -259,7 +259,7 @@ internal static class UsageExporter
     {
         // Adapter names are Wi-Fi SSIDs, which anyone nearby can choose; stop spreadsheets
         // from evaluating them as formulas (OWASP CSV injection guidance).
-        if (value.Length > 0 && value[0] is '=' or '+' or '-' or '@' or '\t' or '\r')
+        if (value.Length > 0 && value[0] is '=' or '+' or '-' or '@' or '\t' or '\r' or '\n')
             value = "'" + value;
 
         if (value.IndexOfAny([',', '"', '\r', '\n']) < 0)
