@@ -253,8 +253,7 @@ public class AdapterSwitchTests
     public async Task Start_SetsUpTheDatabaseInTheBackgroundAndStopReleasesIt()
     {
         using var scope = new ApplicationDbScope(retentionDays: 60);
-        var captures = new FakeCaptures();
-        using var netProc = NewProcess(captures);
+        using var netProc = NewProcess(new FakeCaptures());
         netProc.TestApplySnapshot("WiFi", "id-wifi", WifiIp, NoIPv6);
 
         netProc.StartNetworkProcess();
@@ -373,8 +372,7 @@ public class AdapterSwitchTests
     public async Task Stop_DuringARetry_ReleasesTheSessionItCreatesAndNothingRetriesAfterwards()
     {
         using var scope = new ApplicationDbScope(retentionDays: 60);
-        var captures = new FakeCaptures();
-        using var netProc = NewProcess(captures);
+        using var netProc = NewProcess(new FakeCaptures());
         long now = 1_000_000;
         netProc.TestUseClock(() => Volatile.Read(ref now));
         int attempts = 0;
