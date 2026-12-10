@@ -159,7 +159,7 @@ public class WindowsNetworkCaptureServiceTests
     }
 
     [Fact]
-    public void EmitProcessTraffic_SumsNamesThatDifferOnlyByCaseAndClearsTheBuffers()
+    public void EmitProcessTraffic_SumsNamesThatDifferOnlyByCaseAndDrainsTheBuffers()
     {
         using var networkType = new NetworkTypeScope(2);
         using var netProc = CreateNetworkProcess();
@@ -186,9 +186,9 @@ public class WindowsNetworkCaptureServiceTests
         Assert.Equal("chrome", chrome.Name, ignoreCase: true);
         Assert.Equal((175L, 5L), (chrome.Received, chrome.Sent));
 
-        // What the tick took is gone from both buffers, so the next tick doesn't count it again.
-        Assert.Empty(netProc.MyProcesses);
-        Assert.Empty(netProc.MyProcessesBuffer);
+        // Entries are reused, but every counter was drained so the next tick doesn't count the bytes again.
+        Assert.All(netProc.MyProcesses.Values, usage => Assert.Equal((0L, 0L), (usage!.CurrentDataRecv, usage.CurrentDataSend)));
+        Assert.All(netProc.MyProcessesBuffer.Values, usage => Assert.Equal((0L, 0L), (usage!.CurrentDataRecv, usage.CurrentDataSend)));
         netProc.DownloadSpeed = 2;
         Assert.Empty(batches[1]);
 
@@ -198,6 +198,46 @@ public class WindowsNetworkCaptureServiceTests
             var staged = Assert.Single(netProc.PushToDBBuffer);
             Assert.Equal((175L, 5L), (staged.Value!.CurrentDataRecv, staged.Value.CurrentDataSend));
         }
+    }
+
+    [Fact]
+    public void EmitProcessTraffic_ConcurrentWriters_DoesNotLoseOrDuplicateBytes()
+    {
+        using var networkType = new NetworkTypeScope(2);
+        using var netProc = CreateNetworkProcess();
+        using var service = new WindowsNetworkCaptureService(netProc);
+
+        const int writers = 4;
+        const int packetsPerWriter = 5000;
+        const int packetSize = 64;
+        const long expected = (long)writers * packetsPerWriter * packetSize;
+        long observed = 0;
+        service.TrafficBatchObserved += (_, e) =>
+        {
+            foreach (var traffic in e.Traffic)
+                observed += traffic.Received;
+        };
+
+        Parallel.For(0, writers, _ =>
+        {
+            for (var i = 0; i < packetsPerWriter; i++)
+            {
+                netProc.TestInvokeRecvProcess(
+                    IPAddress.Parse("93.184.216.34"),
+                    IPAddress.Parse("192.168.1.50"),
+                    packetSize,
+                    "chrome");
+            }
+        });
+
+        netProc.DownloadSpeed = 1;
+
+        Assert.Equal(expected, observed);
+        Assert.Equal(expected, netProc.CurrentSessionDownloadData);
+
+        // Drained entries must not emit the same bytes on the following idle tick.
+        netProc.DownloadSpeed = 2;
+        Assert.Equal(expected, observed);
     }
 
     [Fact]

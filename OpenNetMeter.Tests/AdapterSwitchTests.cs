@@ -122,7 +122,7 @@ public class AdapterSwitchTests
 
         // The filter moved with the switch: the old address no longer counts, the new one does.
         netProc.TestInvokeRecvProcess(Remote, Wifi, 999, "chrome");
-        Assert.Empty(netProc.MyProcesses);
+        Assert.All(netProc.MyProcesses.Values, usage => Assert.Equal((0L, 0L), (usage!.CurrentDataRecv, usage.CurrentDataSend)));
         netProc.TestInvokeRecvProcess(Remote, Ethernet, 100, "chrome");
         netProc.TestSpeedTick();
 
@@ -253,7 +253,8 @@ public class AdapterSwitchTests
     public async Task Start_SetsUpTheDatabaseInTheBackgroundAndStopReleasesIt()
     {
         using var scope = new ApplicationDbScope(retentionDays: 60);
-        using var netProc = NewProcess(new FakeCaptures());
+        var captures = new FakeCaptures();
+        using var netProc = NewProcess(captures);
         netProc.TestApplySnapshot("WiFi", "id-wifi", WifiIp, NoIPv6);
 
         netProc.StartNetworkProcess();
@@ -372,7 +373,8 @@ public class AdapterSwitchTests
     public async Task Stop_DuringARetry_ReleasesTheSessionItCreatesAndNothingRetriesAfterwards()
     {
         using var scope = new ApplicationDbScope(retentionDays: 60);
-        using var netProc = NewProcess(new FakeCaptures());
+        var captures = new FakeCaptures();
+        using var netProc = NewProcess(captures);
         long now = 1_000_000;
         netProc.TestUseClock(() => Volatile.Read(ref now));
         int attempts = 0;

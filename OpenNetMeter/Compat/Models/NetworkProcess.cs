@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Net;
 using System.ComponentModel;
 using System.Diagnostics;
@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using System.Threading;
 using System.Net.Sockets;
 using System.Collections.Generic;
+using System.Collections.Concurrent;
 using OpenNetMeter.PlatformAbstractions;
 using OpenNetMeter.Utilities;
 using OpenNetMeter.Properties;
@@ -135,17 +136,16 @@ namespace OpenNetMeter.Models
         public string CurrentAdapterId => currentAdapterId;
 
         /// <summary>
-        /// Primary buffer for storing process network data.
-        /// Alternates with MyProcessesBuffer to allow lock-free reading.
+        /// Primary buffer for storing process network data. Concurrent lookups and atomic counter updates keep the
+        /// ETW callback from taking a dictionary lock for every packet during high-throughput traffic.
         /// </summary>
-        public Dictionary<string, MyProcess_Small?> MyProcesses { get; } = new();
+        public ConcurrentDictionary<string, MyProcess_Small?> MyProcesses { get; } = new();
 
         /// <summary>
-        /// Secondary buffer for storing process network data.
-        /// While GUI reads from MyProcesses, new data goes here (and vice versa).
-        /// This double-buffering prevents lock contention with the UI thread.
+        /// Secondary buffer, selected alternately with <see cref="MyProcesses"/>. Entries stay allocated between
+        /// ticks; the capture service atomically takes their counters and leaves zeroes behind.
         /// </summary>
-        public Dictionary<string, MyProcess_Small?> MyProcessesBuffer { get; } = new();
+        public ConcurrentDictionary<string, MyProcess_Small?> MyProcessesBuffer { get; } = new();
 
         /// <summary>
         /// Buffer for data pending database write. Producers add a whole tick's deltas under its lock;
@@ -196,7 +196,7 @@ namespace OpenNetMeter.Models
         /// false = write to MyProcesses, read from MyProcessesBuffer
         /// Toggled by the UI layer when extracting data for display.
         /// </summary>
-        public bool IsBufferTime { get; set; }
+        public volatile bool IsBufferTime;
 
         // Running totals for current session (reset on adapter change)
         public long CurrentSessionDownloadData;
@@ -674,9 +674,9 @@ namespace OpenNetMeter.Models
             // the WAL) when nothing else is using it.
             ReleaseSessionDb();
 
-            // Clear process data buffers
-            lock (MyProcesses) MyProcesses.Clear();
-            lock (MyProcessesBuffer) MyProcessesBuffer.Clear();
+            // Capture has stopped, so no writer can race these resets.
+            MyProcesses.Clear();
+            MyProcessesBuffer.Clear();
 
             // Reset speed counters
             lock (tickLock)
@@ -1411,8 +1411,8 @@ namespace OpenNetMeter.Models
         }
 
         /// <summary>
-        /// Records packet data to the active process buffer.
-        /// Uses double-buffering to minimize lock contention with UI reads.
+        /// Records packet data to the active process buffer. Existing-process lookups are lock-free; counters are
+        /// atomic because the once-per-second drain can run on the speed thread while ETW is delivering an event.
         /// </summary>
         private void RecordToBuffer(string name, int size, bool isRecv)
         {
@@ -1420,24 +1420,13 @@ namespace OpenNetMeter.Models
             if (string.IsNullOrEmpty(name))
                 name = "System";
 
-            // Select buffer based on current phase
             var dict = IsBufferTime ? MyProcessesBuffer : MyProcesses;
+            var proc = dict.GetOrAdd(name, static key => new MyProcess_Small(key, 0, 0))!;
 
-            lock (dict)
-            {
-                // Get or create process entry (single lookup)
-                if (!dict.TryGetValue(name, out var proc))
-                {
-                    proc = new MyProcess_Small(name, 0, 0);
-                    dict[name] = proc;
-                }
-
-                // Accumulate data
-                if (isRecv)
-                    proc!.CurrentDataRecv += size;
-                else
-                    proc!.CurrentDataSend += size;
-            }
+            if (isRecv)
+                Interlocked.Add(ref proc.CurrentDataRecv, size);
+            else
+                Interlocked.Add(ref proc.CurrentDataSend, size);
         }
 
         //---------- IP Classification ------------//
