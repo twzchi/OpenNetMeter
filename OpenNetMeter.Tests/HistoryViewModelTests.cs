@@ -172,6 +172,7 @@ public class HistoryViewModelTests
         Assert.Equal("Wi-Fi", history.SelectedProfile);
         var row = Assert.Single(history.Rows);
         Assert.Equal("chrome", row.ProcessName);
+        Assert.Equal(100, history.TotalDownload);
         Assert.Equal("Wi-Fi", history.LastFilteredProfile);
     }
 
@@ -437,6 +438,58 @@ public class HistoryViewModelTests
         Assert.Equal(expected, history.Rows.Select(r => $"{r.ProcessName}|{r.DownloadBytes}|{r.UploadBytes}"));
         Assert.Equal(1 + 10 + 100 + 1000 + 7, history.TotalDownload);
         Assert.Equal(2 + 20 + 200 + 2000 + 8, history.TotalUpload);
+    }
+
+    [Fact]
+    public async Task ProcessSearch_FiltersRowsWithoutChangingTotalsAndClearRestoresThem()
+    {
+        using var db = new TestUsageDb();
+        db.AddUsage(DateTime.Today, "Wi-Fi", "chrome", 100, 10);
+        db.AddUsage(DateTime.Today, "Wi-Fi", "firefox", 50, 5);
+        db.AddUsage(DateTime.Today, "Wi-Fi", "teams", 25, 2);
+        var history = Create(db);
+        history.Activate();
+        await history.PendingLoad;
+
+        history.ProcessSearch = "CHROME";
+
+        var row = Assert.Single(history.Rows);
+        Assert.Equal("chrome", row.ProcessName);
+        Assert.Equal(175, history.TotalDownload);
+        Assert.Equal(17, history.TotalUpload);
+
+        history.ProcessSearch = "not-installed";
+        Assert.Empty(history.Rows);
+        Assert.Equal(175, history.TotalDownload);
+        Assert.Equal(17, history.TotalUpload);
+
+        history.ProcessSearch = string.Empty;
+        Assert.Equal(["chrome", "firefox", "teams"], history.Rows.Select(r => r.ProcessName));
+    }
+
+    [Fact]
+    public async Task ProcessSearch_SurvivesFilteringAndKeepsTheSelectedSortOrder()
+    {
+        using var db = new TestUsageDb();
+        db.AddUsage(DateTime.Today, "Wi-Fi", "chrome", 100, 10);
+        db.AddUsage(DateTime.Today, "Wi-Fi", "Chrome Helper", 25, 2);
+        db.AddUsage(DateTime.Today, "Wi-Fi", "firefox", 50, 5);
+        var history = Create(db);
+        history.Activate();
+        await history.PendingLoad;
+        history.ProcessSearch = "chrome";
+        history.SortRowsCommand.Execute("Download");
+        history.SortRowsCommand.Execute("Download");
+
+        Assert.Equal(["chrome", "Chrome Helper"], history.Rows.Select(r => r.ProcessName));
+
+        db.AddUsage(DateTime.Today, "Wi-Fi", "chrome-updater", 75, 7);
+        history.FilterCommand.Execute(null);
+        await history.PendingLoad;
+
+        Assert.Equal(["chrome", "chrome-updater", "Chrome Helper"], history.Rows.Select(r => r.ProcessName));
+        Assert.Equal(250, history.TotalDownload);
+        Assert.Equal(24, history.TotalUpload);
     }
 
     [Fact]

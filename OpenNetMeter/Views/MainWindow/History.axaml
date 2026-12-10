@@ -21,42 +21,9 @@
     </Style>
   </UserControl.Styles>
 
-  <Grid Margin="12,8" RowDefinitions="Auto,Auto,*">
-    <!-- Database-wide totals come first: every adapter and every retained date, not the filter below. -->
-    <Border Grid.Row="0" Padding="12" CornerRadius="8" Background="{DynamicResource BrushSurfacePanel}">
-      <StackPanel Spacing="8">
-        <StackPanel Orientation="Horizontal" Spacing="7">
-          <PathIcon Data="{DynamicResource IconDatabase}" Width="15" Height="15"
-                    Foreground="{DynamicResource BrushUpload}" VerticalAlignment="Center"/>
-          <TextBlock Text="All recorded traffic" FontSize="12" FontWeight="SemiBold"
-                     Foreground="{DynamicResource BrushTextHeader}" VerticalAlignment="Center"/>
-        </StackPanel>
-
-        <Grid ColumnDefinitions="*,*,*" ColumnSpacing="16">
-          <StackPanel Spacing="2">
-            <TextBlock Text="Total download" FontSize="10" Foreground="{DynamicResource BrushTextMuted}"/>
-            <TextBlock Text="{Binding AllTimeDownloadText}" FontSize="18" FontWeight="SemiBold"
-                       Foreground="{DynamicResource BrushDownload}"/>
-          </StackPanel>
-          <StackPanel Grid.Column="1" Spacing="2">
-            <TextBlock Text="Total upload" FontSize="10" Foreground="{DynamicResource BrushTextMuted}"/>
-            <TextBlock Text="{Binding AllTimeUploadText}" FontSize="18" FontWeight="SemiBold"
-                       Foreground="{DynamicResource BrushUpload}"/>
-          </StackPanel>
-          <StackPanel Grid.Column="2" Spacing="2">
-            <TextBlock Text="Combined" FontSize="10" Foreground="{DynamicResource BrushTextMuted}"/>
-            <TextBlock Text="{Binding AllTimeTotalText}" FontSize="18" FontWeight="SemiBold"
-                       Foreground="{DynamicResource BrushTextHeader}"/>
-          </StackPanel>
-        </Grid>
-
-        <TextBlock Text="All adapters · all retained dates" FontSize="10"
-                   Foreground="{DynamicResource BrushTextMuted}"/>
-      </StackPanel>
-    </Border>
-
-    <!-- Filtered totals and the adapter/date/export controls stay together below the grand total. -->
-    <Border Grid.Row="1" Margin="0,12" Padding="12" CornerRadius="8" Background="{DynamicResource BrushSurfacePanel}">
+  <Grid Margin="12,8" RowDefinitions="Auto,*">
+    <!-- Filtered totals and the adapter/date/export controls stay together above the process list. -->
+    <Border Grid.Row="0" Margin="0,0,0,12" Padding="12" CornerRadius="8" Background="{DynamicResource BrushSurfacePanel}">
       <StackPanel Spacing="8" HorizontalAlignment="Center">
         <Grid ColumnDefinitions="Auto,Auto,Auto" ColumnSpacing="20" HorizontalAlignment="Center">
           <TextBlock Text="Filtered total" FontWeight="SemiBold" VerticalAlignment="Center"
@@ -79,6 +46,10 @@
           <ComboBox Width="180"
                     ItemsSource="{Binding Profiles}"
                     SelectedItem="{Binding SelectedProfile, Mode=TwoWay}"/>
+          <TextBox Width="160" Height="30" VerticalAlignment="Center"
+                   Watermark="Search processes"
+                   Text="{Binding ProcessSearch, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                   ToolTip.Tip="Filter the process list by name"/>
           <TextBlock VerticalAlignment="Center" Text="From"/>
           <DatePicker MinWidth="0" Height="30" HorizontalAlignment="Stretch" VerticalAlignment="Center"
                       SelectedDate="{Binding DateStart, Mode=TwoWay}"/>
@@ -139,7 +110,7 @@
       </StackPanel>
     </Border>
 
-    <Border Grid.Row="2" Padding="0" CornerRadius="8" Background="{DynamicResource BrushSurfacePanel}" ClipToBounds="True">
+    <Border Grid.Row="1" Padding="0" CornerRadius="8" Background="{DynamicResource BrushSurfacePanel}" ClipToBounds="True">
       <Grid RowDefinitions="Auto,*">
         <Border Grid.Row="0" Padding="12,8" Background="{DynamicResource BrushHeaderRow}" BorderBrush="{DynamicResource BrushBorderEmphasis}" BorderThickness="0,0,0,0.4">
           <Grid ColumnDefinitions="3*,1.5*,1.5*">

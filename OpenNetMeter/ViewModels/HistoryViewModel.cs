@@ -24,6 +24,8 @@ public sealed class HistoryViewModel : INotifyPropertyChanged
     private readonly IExternalLinkService externalLinkService;
     private readonly IFileSaveDialogService fileSaveDialogService;
     private readonly RelayCommand exportCommand;
+    private readonly List<HistoryRowViewModel> allRows = [];
+    private string processSearch = string.Empty;
     private string? selectedProfile;
     private DateTimeOffset? dateStart;
     private DateTimeOffset? dateEnd;
@@ -159,6 +161,22 @@ public sealed class HistoryViewModel : INotifyPropertyChanged
     }
 
     public ObservableCollection<HistoryRowViewModel> Rows { get; }
+
+    /// <summary>
+    /// Filters the already loaded process rows without querying the database or changing the adapter/date totals.
+    /// </summary>
+    public string ProcessSearch
+    {
+        get => processSearch;
+        set
+        {
+            if (processSearch == value)
+                return;
+            processSearch = value;
+            OnPropertyChanged(nameof(ProcessSearch));
+            RefreshRows();
+        }
+    }
 
     public string? CurrentSortColumn => currentSortColumn;
     public bool IsSortDescending => sortDescending;
@@ -309,6 +327,7 @@ public sealed class HistoryViewModel : INotifyPropertyChanged
             DeleteIfExists($"{dbPath}-journal");
 
             Profiles.Clear();
+            allRows.Clear();
             Rows.Clear();
             SelectedProfile = null;
             TotalDownload = 0;
@@ -519,6 +538,7 @@ public sealed class HistoryViewModel : INotifyPropertyChanged
 
     private void ApplyFilterResult(FilterResult filter)
     {
+        allRows.Clear();
         Rows.Clear();
 
         if (filter.Rows is not { } usage)
@@ -536,7 +556,7 @@ public sealed class HistoryViewModel : INotifyPropertyChanged
             // The cached/default icon keeps this loop off the process-snapshot path; real icons arrive in the background.
             var row = new HistoryRowViewModel(item.Name, item.Download, item.Upload, externalLinkService, processIconService.GetCachedIcon(item.Name) as IImage);
             ProcessIconLoader.Attach(processIconService, item.Name, icon => row.Icon = icon, postToUi);
-            Rows.Add(row);
+            allRows.Add(row);
             download += item.Download;
             upload += item.Upload;
         }
@@ -544,6 +564,7 @@ public sealed class HistoryViewModel : INotifyPropertyChanged
         TotalDownload = download;
         TotalUpload = upload;
         SetLastFiltered(filter.Profile, filter.At);
+        RefreshRows();
     }
 
     private void ResetDateRange()
@@ -570,18 +591,28 @@ public sealed class HistoryViewModel : INotifyPropertyChanged
 
         OnPropertyChanged(nameof(CurrentSortColumn));
         OnPropertyChanged(nameof(IsSortDescending));
+        RefreshRows();
+    }
 
-        var sorted = column switch
+    private void RefreshRows()
+    {
+        IEnumerable<HistoryRowViewModel> visible = allRows;
+        var query = processSearch.Trim();
+        if (query.Length > 0)
+            visible = visible.Where(r => r.ProcessName.Contains(query, StringComparison.OrdinalIgnoreCase));
+
+        var sorted = currentSortColumn switch
         {
+            null => visible,
             "Download" => sortDescending
-                ? Rows.OrderByDescending(r => r.DownloadBytes).ToList()
-                : Rows.OrderBy(r => r.DownloadBytes).ToList(),
+                ? visible.OrderByDescending(r => r.DownloadBytes)
+                : visible.OrderBy(r => r.DownloadBytes),
             "Upload" => sortDescending
-                ? Rows.OrderByDescending(r => r.UploadBytes).ToList()
-                : Rows.OrderBy(r => r.UploadBytes).ToList(),
+                ? visible.OrderByDescending(r => r.UploadBytes)
+                : visible.OrderBy(r => r.UploadBytes),
             _ => sortDescending
-                ? Rows.OrderByDescending(r => r.ProcessName).ToList()
-                : Rows.OrderBy(r => r.ProcessName).ToList()
+                ? visible.OrderByDescending(r => r.ProcessName)
+                : visible.OrderBy(r => r.ProcessName)
         };
 
         Rows.Clear();
