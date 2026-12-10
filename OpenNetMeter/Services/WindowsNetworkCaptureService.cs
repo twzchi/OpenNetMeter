@@ -131,29 +131,11 @@ public sealed class WindowsNetworkCaptureService : INetworkCaptureService
         if (process == null)
             return;
 
-        // Build the batch and clear both buffers while their locks are held, flipping the active
-        // write buffer, then release the locks before doing any expensive work
-        // (event dispatch, DB staging). Keeping the locks only for the copy
-        // and clear prevents the ETW capture thread from being blocked by slow
-        // UI or DB operations during sustained high-throughput traffic.
-        List<ProcessTraffic> batch;
-
-        lock (process.MyProcesses)
-        lock (process.MyProcessesBuffer)
-        {
-            process.IsBufferTime = !process.IsBufferTime;
-
-            try
-            {
-                batch = BuildBatch(process.MyProcesses, process.MyProcessesBuffer);
-            }
-            finally
-            {
-                // Whatever happens above, never leave a tick's traffic in the buffers: it would be counted again.
-                process.MyProcesses.Clear();
-                process.MyProcessesBuffer.Clear();
-            }
-        }
+        // Flip the active buffer, then atomically take every counter. No dictionary lock is held: an ETW event that
+        // races an Interlocked.Exchange is either included in this tick or left in the entry for the next one. Entries
+        // stay allocated for reuse, and no UI or database work happens until the whole batch has been drained.
+        process.IsBufferTime = !process.IsBufferTime;
+        var batch = BuildBatch(process.MyProcesses, process.MyProcessesBuffer);
 
         if (batch.Count == 0 && !raiseWhenEmpty)
             return;
@@ -166,11 +148,11 @@ public sealed class WindowsNetworkCaptureService : INetworkCaptureService
     }
 
     /// <summary>
-    /// One entry per process that moved data, summed across the buffers. Names that differ only by case are one
-    /// process (the UI keys them case-insensitively), so they are added together rather than copied into a
-    /// case-insensitive dictionary, which would throw on the duplicate.
+    /// One entry per process that moved data, summed across the buffers. Taking each counter with an atomic exchange
+    /// makes a concurrent packet update part of either this batch or the next, never both. Names that differ only by
+    /// case are one process (the UI keys them case-insensitively).
     /// </summary>
-    internal static List<ProcessTraffic> BuildBatch(params Dictionary<string, MyProcess_Small?>[] sources)
+    internal static List<ProcessTraffic> BuildBatch(params IEnumerable<KeyValuePair<string, MyProcess_Small?>>[] sources)
     {
         var merged = new Dictionary<string, (long Received, long Sent)>(StringComparer.OrdinalIgnoreCase);
 
@@ -178,11 +160,16 @@ public sealed class WindowsNetworkCaptureService : INetworkCaptureService
         {
             foreach (var (name, usage) in source)
             {
-                if (usage == null || (usage.CurrentDataRecv <= 0 && usage.CurrentDataSend <= 0))
+                if (usage == null)
+                    continue;
+
+                var received = System.Threading.Interlocked.Exchange(ref usage.CurrentDataRecv, 0);
+                var sent = System.Threading.Interlocked.Exchange(ref usage.CurrentDataSend, 0);
+                if (received <= 0 && sent <= 0)
                     continue;
 
                 merged.TryGetValue(name, out var total);
-                merged[name] = (total.Received + usage.CurrentDataRecv, total.Sent + usage.CurrentDataSend);
+                merged[name] = (total.Received + received, total.Sent + sent);
             }
         }
 
@@ -224,4 +211,3 @@ public sealed class WindowsNetworkCaptureService : INetworkCaptureService
             throw new ObjectDisposedException(nameof(WindowsNetworkCaptureService));
     }
 }
-
