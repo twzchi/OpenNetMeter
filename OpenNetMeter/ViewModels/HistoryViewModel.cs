@@ -29,6 +29,8 @@ public sealed class HistoryViewModel : INotifyPropertyChanged
     private DateTimeOffset? dateEnd;
     private long totalDownload;
     private long totalUpload;
+    private long allTimeDownload;
+    private long allTimeUpload;
     private string? currentSortColumn;
     private bool sortDescending;
     private bool isExporting;
@@ -62,9 +64,10 @@ public sealed class HistoryViewModel : INotifyPropertyChanged
 
     private sealed record LoadRequest(int Version, HistoryLoads Loads, string? SelectedProfile, string? PreferredProfile, DateTime Start, DateTime End);
     private sealed record ProcessUsage(string Name, long Download, long Upload);
+    private sealed record TrafficTotals(long Download, long Upload);
     // Rows is null when there was nothing to query (no profile selected, or no database).
     private sealed record FilterResult(string? Profile, List<ProcessUsage>? Rows, DateTime At);
-    private sealed record LoadResult(List<string>? Profiles, string? SelectedProfile, FilterResult? Filter);
+    private sealed record LoadResult(List<string>? Profiles, string? SelectedProfile, FilterResult? Filter, TrafficTotals? AllTime);
 
     public HistoryViewModel()
         : this(new NoOpProcessIconService(), new NoOpExternalLinkService(), new PlaceholderFileSaveDialogService(), new PlaceholderFileRevealService())
@@ -189,6 +192,11 @@ public sealed class HistoryViewModel : INotifyPropertyChanged
     public string TotalDownloadText => ByteSizeFormatter.FormatBytes(TotalDownload);
     public string TotalUploadText => ByteSizeFormatter.FormatBytes(TotalUpload);
 
+    // Independent of the selected adapter and date range: everything retained in the database.
+    public string AllTimeDownloadText => ByteSizeFormatter.FormatBytes(allTimeDownload);
+    public string AllTimeUploadText => ByteSizeFormatter.FormatBytes(allTimeUpload);
+    public string AllTimeTotalText => ByteSizeFormatter.FormatBytes(allTimeDownload + allTimeUpload);
+
     /// <summary>
     /// The profile the current results were loaded for; it can differ from <see cref="SelectedProfile"/> until the next filter.
     /// </summary>
@@ -305,6 +313,7 @@ public sealed class HistoryViewModel : INotifyPropertyChanged
             SelectedProfile = null;
             TotalDownload = 0;
             TotalUpload = 0;
+            ApplyAllTimeTotals(new TrafficTotals(0, 0));
             SetLastFiltered(null, null);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -369,12 +378,15 @@ public sealed class HistoryViewModel : INotifyPropertyChanged
                 : profiles.FirstOrDefault();
         }
 
+        // The grand total covers every adapter and every retained date, regardless of the filter below.
+        TrafficTotals? allTime = request.Loads.HasFlag(HistoryLoads.Filter) ? ReadAllTimeTotals() : null;
+
         // A first load with no profile at all has nothing to select, so nothing to filter.
         FilterResult? filter = null;
         if (request.Loads.HasFlag(HistoryLoads.Filter) && !(firstLoad && profiles is { Count: 0 }))
             filter = ReadProcessTotals(selected, request.Start, request.End);
 
-        return new LoadResult(profiles, selected, filter);
+        return new LoadResult(profiles, selected, filter, allTime);
     }
 
     /// <summary>The UI-thread part of a load: shows what <see cref="ReadHistory"/> found, unless a newer request has taken over.</summary>
@@ -406,6 +418,9 @@ public sealed class HistoryViewModel : INotifyPropertyChanged
                     : result.SelectedProfile;
             }
         }
+
+        if (result.AllTime is { } allTime)
+            ApplyAllTimeTotals(allTime);
 
         if (result.Filter is { } filter)
             ApplyFilterResult(filter);
@@ -444,6 +459,34 @@ public sealed class HistoryViewModel : INotifyPropertyChanged
         "ORDER BY p.Name";
 
     private void ApplyFilter() => RequestLoad(HistoryLoads.Filter);
+
+    private TrafficTotals ReadAllTimeTotals()
+    {
+        if (!File.Exists(dbPath))
+            return new TrafficTotals(0, 0);
+
+        using var connection = UsageDatabase.OpenReadOnlyConnection(dbPath);
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText =
+            "SELECT COALESCE(SUM(DataReceived), 0), COALESCE(SUM(DataSent), 0) FROM ProcessDate";
+        using var reader = command.ExecuteReader();
+        return reader.Read()
+            ? new TrafficTotals(reader.GetInt64(0), reader.GetInt64(1))
+            : new TrafficTotals(0, 0);
+    }
+
+    private void ApplyAllTimeTotals(TrafficTotals totals)
+    {
+        if (allTimeDownload == totals.Download && allTimeUpload == totals.Upload)
+            return;
+
+        allTimeDownload = totals.Download;
+        allTimeUpload = totals.Upload;
+        OnPropertyChanged(nameof(AllTimeDownloadText));
+        OnPropertyChanged(nameof(AllTimeUploadText));
+        OnPropertyChanged(nameof(AllTimeTotalText));
+    }
 
     /// <summary>The per-process totals of one profile over a date range; Rows is null when there is nothing to query.</summary>
     private FilterResult ReadProcessTotals(string? profile, DateTime start, DateTime end)
@@ -657,4 +700,3 @@ public sealed class HistoryRowViewModel : INotifyPropertyChanged
 
     public event PropertyChangedEventHandler? PropertyChanged;
 }
-
