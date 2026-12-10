@@ -50,6 +50,8 @@ public class HistoryGrandTotalTests
         var history = Create(db);
         history.Activate();
         await history.PendingLoad;
+        // Windows cannot delete the SQLite file while the seed connection is still open.
+        db.Dispose();
 
         history.DeleteAllDbFiles();
 
