@@ -375,6 +375,27 @@ public class HistoryViewModelTests
     }
 
     [Fact]
+    public async Task Activate_WithNoRowsLoaded_ReloadsSoAnEarlyEmptyLoadDoesNotStick()
+    {
+        using var db = new TestUsageDb();
+        var history = Create(db);
+
+        // The first load ran before the capture had written anything (a fresh install), so the page is empty.
+        history.Activate();
+        await history.PendingLoad;
+        Assert.Empty(history.Rows);
+        history.Deactivate();
+
+        // Reopening the tab must pick the traffic up instead of showing the empty result of that first load.
+        db.AddUsage(DateTime.Today, "Wi-Fi", "chrome", 100, 10);
+        history.Activate();
+        await history.PendingLoad;
+
+        Assert.Equal("chrome", Assert.Single(history.Rows).ProcessName);
+        Assert.Equal(100, history.TotalDownload);
+    }
+
+    [Fact]
     public async Task DeleteAllDbFiles_ClearsLoadedHistoryAndASubsequentReloadStaysEmpty()
     {
         using var db = new TestUsageDb();

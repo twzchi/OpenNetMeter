@@ -265,6 +265,10 @@ public sealed class HistoryViewModel : INotifyPropertyChanged
             loads |= HistoryLoads.Profiles;
         if (filterStale)
             loads |= HistoryLoads.Filter;
+        // An empty page is reloaded: the first load can beat the first row the capture writes (a fresh install, or
+        // right after the data was deleted) and it would otherwise stay empty until the user pressed Filter.
+        if (Rows.Count == 0)
+            loads |= HistoryLoads.Profiles | HistoryLoads.Filter;
         profilesStale = false;
         filterStale = false;
 
