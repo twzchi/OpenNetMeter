@@ -42,6 +42,7 @@ public sealed class HistoryViewModel : INotifyPropertyChanged
     // refreshes requested while it is hidden are remembered here and applied on the next Activate.
     private bool isActive;
     private bool hasLoaded;
+    private bool preWarmed;
     private bool profilesStale;
     private bool filterStale;
     private readonly Action<Action> postToUi;
@@ -51,6 +52,14 @@ public sealed class HistoryViewModel : INotifyPropertyChanged
     private HistoryLoads loadsRequested;
     private int loadVersion;
     private Task pendingLoad = Task.CompletedTask;
+    // When the running load was asked for, so a load that took long enough to be noticed leaves a line in the log.
+    private long loadStartedAt;
+
+    /// <summary>
+    /// A load slower than this gets a warning in the Event Log with how long it took and how many rows it found, so a
+    /// page that felt slow can be traced without rebuilding the app.
+    /// </summary>
+    internal const int SlowLoadMilliseconds = 300;
 
     [Flags]
     private enum HistoryLoads
@@ -248,15 +257,18 @@ public sealed class HistoryViewModel : INotifyPropertyChanged
 
         if (!hasLoaded)
         {
-            hasLoaded = true;
+            LoadFirstTime();
+            return;
+        }
+
+        // A warm-up load already put the rows on screen; re-read once now that the tab is really shown, so what the
+        // user is looking at is current rather than whatever the warm-up found. The rows stay visible meanwhile.
+        if (preWarmed)
+        {
+            preWarmed = false;
             profilesStale = false;
             filterStale = false;
-
-            // The app may have been running for days before History was first opened.
-            ResetDateRange();
-
-            // Selects the preferred profile (or the first) and filters it, once the profiles are read.
-            RequestLoad(HistoryLoads.FirstLoad | HistoryLoads.Profiles | HistoryLoads.Filter);
+            RequestLoad(HistoryLoads.Profiles | HistoryLoads.Filter);
             return;
         }
 
@@ -274,6 +286,34 @@ public sealed class HistoryViewModel : INotifyPropertyChanged
 
         if (loads != HistoryLoads.None)
             RequestLoad(loads);
+    }
+
+    /// <summary>
+    /// Reads the page before it is opened, while the window is up and the user is still on another tab. Without it
+    /// the first open on a cold start waits for its own query behind the rest of the startup work, which is what made
+    /// the list look empty for a few seconds. The next <see cref="Activate"/> re-reads once so the page is current.
+    /// </summary>
+    public void PreWarm()
+    {
+        if (hasLoaded)
+            return;
+
+        preWarmed = true;
+        LoadFirstTime();
+    }
+
+    /// <summary>The first load: date range, profiles and the filter for the preferred (or first) profile.</summary>
+    private void LoadFirstTime()
+    {
+        hasLoaded = true;
+        profilesStale = false;
+        filterStale = false;
+
+        // The app may have been running for days before History was first opened.
+        ResetDateRange();
+
+        // Selects the preferred profile (or the first) and filters it, once the profiles are read.
+        RequestLoad(HistoryLoads.FirstLoad | HistoryLoads.Profiles | HistoryLoads.Filter);
     }
 
     /// <summary>Called when the History tab is left; refreshes are deferred until the next <see cref="Activate"/>.</summary>
@@ -363,6 +403,7 @@ public sealed class HistoryViewModel : INotifyPropertyChanged
         loadsRequested |= loads;
         var (start, end) = GetSelectedRange();
         var request = new LoadRequest(++loadVersion, loadsRequested, SelectedProfile, PreferredProfile, start, end);
+        loadStartedAt = Environment.TickCount64;
         pendingLoad = RunLoadAsync(request);
     }
 
@@ -447,6 +488,11 @@ public sealed class HistoryViewModel : INotifyPropertyChanged
 
         if (result.Filter is { } filter)
             ApplyFilterResult(filter);
+
+        // Only a load the user is waiting on is worth reporting; a page that took a while to fill in says so here.
+        var elapsed = Environment.TickCount64 - loadStartedAt;
+        if (elapsed >= SlowLoadMilliseconds)
+            EventLogger.Warn($"History load took {elapsed} ms ({Rows.Count} rows, profile '{LastFilteredProfile}')");
     }
 
     private List<string> ReadProfiles()

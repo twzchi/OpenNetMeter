@@ -197,7 +197,15 @@ public sealed class MainWindowViewModel : MainShellTabsViewModel, IDisposable
     /// the Summary holds back the notifications nothing is displaying (and the widget, which doesn't depend on the
     /// window, keeps updating from the per-flush event).
     /// </summary>
-    public void SetWindowActive(bool active) => summaryActivity.SetWindowActive(active);
+    public void SetWindowActive(bool active)
+    {
+        summaryActivity.SetWindowActive(active);
+
+        // The window is on screen, so the History tab is likely next: read it now rather than when it is clicked,
+        // which on a cold start meant waiting behind the rest of the startup work.
+        if (active)
+            History.PreWarm();
+    }
 
     /// <summary>
     /// Called on the UI thread once the capture start that App began in the background has returned, whether or

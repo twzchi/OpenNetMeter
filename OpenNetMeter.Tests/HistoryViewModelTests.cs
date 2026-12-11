@@ -396,6 +396,45 @@ public class HistoryViewModelTests
     }
 
     [Fact]
+    public async Task PreWarm_LoadsThePageWhileTheTabIsStillHidden()
+    {
+        using var db = new TestUsageDb();
+        db.AddUsage(DateTime.Today, "Wi-Fi", "chrome", 100, 10);
+        var history = Create(db);
+
+        history.PreWarm();
+        await history.PendingLoad;
+
+        // The rows are ready before the tab is ever shown.
+        Assert.Equal("chrome", Assert.Single(history.Rows).ProcessName);
+        Assert.Equal(100, history.TotalDownload);
+    }
+
+    [Fact]
+    public async Task Activate_AfterPreWarm_ShowsTheWarmRowsAndRefreshesThem()
+    {
+        using var db = new TestUsageDb();
+        db.AddUsage(DateTime.Today, "Wi-Fi", "chrome", 100, 10);
+        var history = Create(db);
+
+        history.PreWarm();
+        await history.PendingLoad;
+        var warmRow = Assert.Single(history.Rows);
+
+        // Traffic arrived while the window was up but History was still hidden.
+        db.AddUsage(DateTime.Today, "Wi-Fi", "firefox", 50, 5);
+        history.Activate();
+
+        // The warm rows are still on screen (no blank flash) until the refresh replaces them...
+        Assert.Same(warmRow, history.Rows[0]);
+        await history.PendingLoad;
+
+        // ...and then the page is current, not the warm-up's snapshot.
+        Assert.Equal(2, history.Rows.Count);
+        Assert.Equal(150, history.TotalDownload);
+    }
+
+    [Fact]
     public async Task DeleteAllDbFiles_ClearsLoadedHistoryAndASubsequentReloadStaysEmpty()
     {
         using var db = new TestUsageDb();
